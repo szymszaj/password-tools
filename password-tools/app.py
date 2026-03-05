@@ -1,125 +1,84 @@
-import subprocess
-import random
+import itertools
+import string
 import time
 import argparse
-import sys
-import os
 
 
-def detect_charset(target):
-    """Automatycznie wykryj zestaw znaków na podstawie hasła."""
-    has_lower = any(c.islower() for c in target)
-    has_upper = any(c.isupper() for c in target)
-    has_digit = any(c.isdigit() for c in target)
-    has_symbol = any(not c.isalnum() for c in target)
-    return has_lower, has_upper, has_digit, has_symbol
+def get_charset(target):
+    """Dobierz zestaw znaków na podstawie hasła."""
+    chars = ""
+    if any(c.islower() for c in target):
+        chars += string.ascii_lowercase
+    if any(c.isupper() for c in target):
+        chars += string.ascii_uppercase
+    if any(c.isdigit() for c in target):
+        chars += string.digits
+    if any(not c.isalnum() for c in target):
+        chars += string.punctuation
+    # fallback jeśli nic nie wykryto
+    if not chars:
+        chars = string.ascii_lowercase + string.digits
+    return chars
 
 
-def generate_passwords(count, length, has_lower, has_upper, has_digit, has_symbol):
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    generator_path = os.path.join(script_dir, "generator.py")
+def brute_force(target):
+    chars = get_charset(target)
+    length = len(target)
 
-    if not os.path.exists(generator_path):
-        print(f"❌ Error: generator.py not found in {script_dir}")
-        sys.exit(1)
-
-    cmd = [sys.executable, generator_path, "-n", str(count), "-d", str(length)]
-
-    # Wyłącz to czego NIE MA w haśle – żeby generator nie marnował miejsca
-    if not has_symbol:
-        cmd.append("--bez-symboli")
-    if not has_upper:
-        cmd.append("--bez-wielkich")
-
-    result = subprocess.run(cmd, capture_output=True, text=True)
-
-    if result.returncode != 0:
-        print(f"❌ Generator error:\n{result.stderr}")
-        sys.exit(1)
-
-    passwords = []
-    for line in result.stdout.splitlines():
-        if line.strip().startswith("Hasło"):
-            parts = line.split(":", 1)
-            if len(parts) == 2:
-                passwords.append(parts[1].strip())
-
-    return passwords
-
-
-def crack(target, count_per_round, mode):
-    total_attempts = 0
-    round_num = 0
-    start_total = time.time()
-
-    has_lower, has_upper, has_digit, has_symbol = detect_charset(target)
+    # Oblicz ile kombinacji łącznie
+    total = len(chars) ** length
 
     charset_info = []
-    if has_lower: charset_info.append("małe litery")
-    if has_upper: charset_info.append("wielkie litery")
-    if has_digit: charset_info.append("cyfry")
-    if has_symbol: charset_info.append("symbole")
+    if any(c.islower() for c in target): charset_info.append("małe litery")
+    if any(c.isupper() for c in target): charset_info.append("wielkie litery")
+    if any(c.isdigit() for c in target): charset_info.append("cyfry")
+    if any(not c.isalnum() for c in target): charset_info.append("symbole")
 
-    print(f"\n🎯 Cel: '{target}' | Długość: {len(target)}")
-    print(f"🔍 Wykryty zestaw znaków: {', '.join(charset_info)}")
-    print(f"🔁 Tryb: {mode.upper()} | Haseł na rundę: {count_per_round}")
-    print(f"⚠️  Zatrzymaj: Ctrl+C")
+    print(f"\n🎯 Cel           : '{target}'")
+    print(f"📏 Długość       : {length}")
+    print(f"🔤 Zestaw znaków : {', '.join(charset_info)} ({len(chars)} znaków)")
+    print(f"🔢 Kombinacji    : {total:,}")
+    print(f"⚠️  Zatrzymaj     : Ctrl+C")
     print("=" * 60)
 
-    while True:
-        round_num += 1
+    start = time.time()
+    attempt = 0
 
-        passwords = generate_passwords(
-            count=count_per_round,
-            length=len(target),
-            has_lower=has_lower,
-            has_upper=has_upper,
-            has_digit=has_digit,
-            has_symbol=has_symbol
-        )
+    for combo in itertools.product(chars, repeat=length):
+        candidate = ''.join(combo)
+        attempt += 1
 
-        if not passwords:
-            print("❌ Generator nie zwrócił haseł, próbuję ponownie...")
-            continue
+        # Pokaż postęp co 10000 prób żeby terminal nie zwalniał
+        if attempt % 10_000 == 0:
+            elapsed = time.time() - start
+            percent = (attempt / total) * 100
+            print(f"  [{attempt:>10,} / {total:,} | {percent:.2f}% | {elapsed:.1f}s] → {candidate}")
+        else:
+            print(f"  [{attempt:>10,}] → {candidate}")
 
-        print(f"\n🔄 Runda {round_num} | Wygenerowano {len(passwords)} haseł")
-        print("-" * 60)
-
-        pool = random.sample(passwords, len(passwords)) if mode == 'random' else passwords
-
-        for candidate in pool:
-            total_attempts += 1
-            elapsed = time.time() - start_total
-            print(f"  [Łącznie: {total_attempts:>6} | Runda {round_num:>3} | {elapsed:.1f}s] → {candidate}")
-
-            if candidate == target:
-                print(f"\n{'=' * 60}")
-                print(f"✅ ZNALEZIONE!")
-                print(f"   Hasło  : {candidate}")
-                print(f"   Próby  : {total_attempts}")
-                print(f"   Rundy  : {round_num}")
-                print(f"   Czas   : {elapsed:.3f}s")
-                print(f"{'=' * 60}\n")
-                return
+        if candidate == target:
+            elapsed = time.time() - start
+            print(f"\n{'=' * 60}")
+            print(f"✅ ZNALEZIONE!")
+            print(f"   Hasło  : {candidate}")
+            print(f"   Próby  : {attempt:,} / {total:,}")
+            print(f"   Czas   : {elapsed:.3f}s")
+            print(f"{'=' * 60}\n")
+            return
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="🔓 Zgadywacz haseł – realistyczny atak",
-        formatter_class=argparse.RawTextHelpFormatter
+        description="🔓 Brute-force – sprawdza WSZYSTKIE kombinacje, znajdzie na 100%",
     )
     parser.add_argument('password', nargs='?', default=None,
                         help='Hasło do zgadnięcia')
-    parser.add_argument('-t', '--mode', choices=['brute', 'random'], default='brute',
-                        help='Tryb: brute = po kolei | random = losowo')
-    parser.add_argument('-n', '--count', type=int, default=200,
-                        help='Haseł na rundę (domyślnie: 200)')
 
     args = parser.parse_args()
 
     target = args.password
     if not target:
-        print("🔓 Zgadywacz haseł")
+        print("🔓 Zgadywacz haseł (brute-force)")
         print("=" * 60)
         target = input("Podaj hasło do zgadnięcia: ").strip()
         if not target:
@@ -131,7 +90,7 @@ def main():
     print("=" * 60)
 
     try:
-        crack(target, args.count, args.mode)
+        brute_force(target)
     except KeyboardInterrupt:
         print("\n\n🛑 Zatrzymano przez użytkownika.")
 
