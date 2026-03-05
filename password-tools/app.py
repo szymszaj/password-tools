@@ -4,13 +4,12 @@ import time
 import argparse
 import sys
 import os
-from tqdm import tqdm
 
 
 def generate_passwords(count=100, length=8, no_symbols=True, no_uppercase=False):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     generator_path = os.path.join(script_dir, "generator.py")
-    
+
     if not os.path.exists(generator_path):
         print(f"❌ Error: generator.py not found in {script_dir}")
         sys.exit(1)
@@ -20,8 +19,6 @@ def generate_passwords(count=100, length=8, no_symbols=True, no_uppercase=False)
         cmd.append("--bez-symboli")
     if no_uppercase:
         cmd.append("--bez-wielkich")
-
-    print(f"🔧 Running generator: {' '.join(cmd)}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
@@ -34,127 +31,95 @@ def generate_passwords(count=100, length=8, no_symbols=True, no_uppercase=False)
         if line.strip().startswith("Hasło"):
             parts = line.split(":", 1)
             if len(parts) == 2:
-                password = parts[1].strip()
-                passwords.append(password)
+                passwords.append(parts[1].strip())
 
-    print(f"✅ Generated {len(passwords)} passwords.\n")
     return passwords
 
 
-def brute_force_mode(target, passwords):
-    print(f"💪 BRUTE-FORCE MODE (sequential)")
-    print(f"Target password: '{target}' | Pool: {len(passwords)} passwords")
-    print("-" * 60)
+def crack(target, count_per_round, mode):
+    total_attempts = 0
+    round_num = 0
+    start_total = time.time()
 
-    start = time.time()
-    
-    with tqdm(total=len(passwords), desc="Attempts", unit="pwd", ncols=70) as pbar:
-        for attempt, candidate in enumerate(passwords, 1):
-            print(f"\n  [{attempt:>4}/{len(passwords)}] Trying: {candidate}")
-            pbar.update(1)
+    print(f"\n🎯 Cel: '{target}' | Tryb: {mode.upper()} | Haseł na rundę: {count_per_round}")
+    print(f"🔁 Działa dopóki nie zgadnie...\n")
+    print("=" * 60)
 
-            if candidate == target:
-                elapsed = time.time() - start
-                print(f"\n{'=' * 60}")
-                print(f"✅ PASSWORD FOUND after {attempt} attempts in {elapsed:.3f}s!")
-                print(f"   Password: {candidate}")
-                print(f"{'=' * 60}\n")
-                return True
+    while True:
+        round_num += 1
 
-    elapsed = time.time() - start
-    print(f"\n{'=' * 60}")
-    print(f"❌ Password not found in pool of {len(passwords)} passwords. Time: {elapsed:.2f}s")
-    print(f"{'=' * 60}\n")
-    return False
+        # Wygeneruj nową pulę haseł przez subprocess
+        passwords = generate_passwords(
+            count=count_per_round,
+            length=len(target),
+            no_symbols=True,
+            no_uppercase=False
+        )
 
+        if not passwords:
+            print("❌ Generator nie zwrócił haseł, próbuję ponownie...")
+            continue
 
-def random_mode(target, passwords, max_attempts=None):
-    if max_attempts is None:
-        max_attempts = len(passwords) * 3
+        print(f"\n🔄 Runda {round_num} | Wygenerowano {len(passwords)} haseł")
+        print("-" * 60)
 
-    print(f"🎲 RANDOM MODE (max {max_attempts} attempts from {len(passwords)} passwords)")
-    print(f"Target password: '{target}'")
-    print("-" * 60)
+        # Wybierz kolejność sprawdzania
+        if mode == 'random':
+            pool = random.sample(passwords, len(passwords))
+        else:
+            pool = passwords
 
-    checked = set()
-    start = time.time()
-
-    with tqdm(total=max_attempts, desc="Attempts", unit="pwd", ncols=70) as pbar:
-        for attempt in range(1, max_attempts + 1):
-            candidate = random.choice(passwords)
-            
-            print(f"\n  [{attempt:>4}] Trying: {candidate}")
-            pbar.update(1)
+        for candidate in pool:
+            total_attempts += 1
+            elapsed = time.time() - start_total
+            print(f"  [Łącznie: {total_attempts:>6} | Runda {round_num} | {elapsed:.1f}s] → {candidate}")
 
             if candidate == target:
-                elapsed = time.time() - start
+                elapsed = time.time() - start_total
                 print(f"\n{'=' * 60}")
-                print(f"✅ PASSWORD FOUND after {attempt} attempts in {elapsed:.3f}s!")
-                print(f"   Password: {candidate}")
+                print(f"✅ ZNALEZIONE!")
+                print(f"   Hasło     : {candidate}")
+                print(f"   Próby     : {total_attempts}")
+                print(f"   Rundy     : {round_num}")
+                print(f"   Czas      : {elapsed:.3f}s")
                 print(f"{'=' * 60}\n")
-                return True
-
-            checked.add(candidate)
-            if len(checked) == len(passwords):
-                print(f"\n⚠️ Entire pool checked ({len(passwords)} unique passwords), not found.")
-                break
-
-    elapsed = time.time() - start
-    print(f"\n{'=' * 60}")
-    print(f"❌ Password not found after {max_attempts} random attempts. Time: {elapsed:.2f}s")
-    print(f"{'=' * 60}\n")
-    return False
+                return
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="🔓 Password Cracker – uses generator.py as source",
+        description="🔓 Zgadywacz haseł – działa dopóki nie zgadnie",
         formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument('password', nargs='?', default=None,
-                        help='Password to crack (empty = interactive mode)')
+                        help='Hasło do zgadnięcia (puste = interaktywny)')
     parser.add_argument('-t', '--mode', choices=['brute', 'random'], default='brute',
-                        help='Attack mode:\n'
-                             '  brute  – sequential (default)\n'
-                             '  random – random from pool')
-    parser.add_argument('-n', '--count', type=int, default=50,
-                        help='Number of passwords to generate (default: 50)')
-    parser.add_argument('--max', type=int, default=None,
-                        help='Max random attempts (random mode only)')
+                        help='Tryb:\n'
+                             '  brute  – po kolei (domyślnie)\n'
+                             '  random – losowo')
+    parser.add_argument('-n', '--count', type=int, default=200,
+                        help='Haseł generowanych na rundę (domyślnie: 200)')
 
     args = parser.parse_args()
 
     target = args.password
     if not target:
-        print("🔓 Password Cracker")
+        print("🔓 Zgadywacz haseł")
         print("=" * 60)
-        target = input("Enter password to crack: ").strip()
+        target = input("Podaj hasło do zgadnięcia: ").strip()
         if not target:
-            print("No password provided!")
+            print("Nie podano hasła!")
             return
 
     print("\n" + "=" * 60)
-    print("⚠️ Educational tool – use only your own passwords!")
-    print("=" * 60 + "\n")
+    print("⚠️  Narzędzie edukacyjne – tylko własne hasła!")
+    print("    Zatrzymaj: Ctrl+C")
+    print("=" * 60)
 
-    passwords = generate_passwords(
-        count=args.count,
-        length=len(target),
-        no_symbols=True,
-        no_uppercase=False
-    )
-
-    if not passwords:
-        print("❌ Generator did not return any passwords.")
-        return
-
-    if target not in passwords:
-        passwords.append(target)
-
-    if args.mode == 'brute':
-        brute_force_mode(target, passwords)
-    else:
-        random_mode(target, passwords, args.max)
+    try:
+        crack(target, args.count, args.mode)
+    except KeyboardInterrupt:
+        print("\n\n🛑 Zatrzymano przez użytkownika.")
 
 
 if __name__ == "__main__":
